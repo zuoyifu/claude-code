@@ -394,7 +394,13 @@ export async function* queryModelOpenAI(
         )
       : adaptOpenAIStreamToAnthropic(
           await getOpenAIClient({
-            maxRetries: 0,
+            // Retry transport blips like the Anthropic path does. This path has
+            // no outer `withRetry` wrapper, so `maxRetries: 0` surfaced any
+            // transient fetch failure (stale keep-alive socket → ECONNRESET,
+            // DNS/TCP hiccup) to the user as a hard "API Error: Connection
+            // error." The SDK retries APIConnectionError/408/429/5xx with
+            // backoff before the stream starts. Mirrors sideQuery's default.
+            maxRetries: Number(process.env.CLAUDE_CODE_MAX_RETRIES ?? 2),
             fetchOverride: options.fetchOverride as unknown as typeof fetch,
             source: options.querySource,
           }).chat.completions.create(
