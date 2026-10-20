@@ -75,6 +75,10 @@ import {
   isSourceAdminTrusted,
 } from 'src/utils/settings/pluginOnlyPolicy.js'
 import {
+  acquireSubagentSlot,
+  runWithSubagentNestingScope,
+} from 'src/utils/subagentLimits.js'
+import {
   asSystemPrompt,
   type SystemPrompt,
 } from 'src/utils/systemPromptType.js'
@@ -254,7 +258,7 @@ function isRecordableMessage(
   )
 }
 
-export async function* runAgent({
+async function* runAgentImpl({
   agentDefinition,
   promptMessages,
   toolUseContext,
@@ -886,6 +890,36 @@ export async function* runAgent({
       )
     }
     /* eslint-enable @typescript-eslint/no-require-imports */
+  }
+}
+
+/**
+ * Entry point for every in-process subagent execution. The concurrency and
+ * session-budget gate lives here (rather than at each spawn site) so sync,
+ * background, teammate, workflow, skill, and resume paths share one budget.
+ *
+ * The inner generator is stepped inside the nesting scope so any spawn it
+ * triggers is recognized as nested and inherits this agent's slot.
+ */
+export async function* runAgent(
+  args: Parameters<typeof runAgentImpl>[0],
+): AsyncGenerator<Message, void> {
+  const lease = await acquireSubagentSlot(
+    args.toolUseContext.abortController.signal,
+  )
+  const inner = runAgentImpl(args)
+  try {
+    while (true) {
+      const step = await runWithSubagentNestingScope(() => inner.next())
+      if (step.done) return
+      yield step.value
+    }
+  } finally {
+    try {
+      await runWithSubagentNestingScope(() => inner.return(undefined))
+    } finally {
+      lease.release()
+    }
   }
 }
 

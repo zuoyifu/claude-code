@@ -39,6 +39,7 @@ import {
 import { logError } from '../../utils/log.js'
 import { clearAllPlanSlugs } from '../../utils/plans.js'
 import { setCwd } from '../../utils/Shell.js'
+import { resetSubagentSessionCounters } from '../../utils/subagentLimits.js'
 import { processSessionStartHooks } from '../../utils/sessionStart.js'
 import {
   clearSessionMetadata,
@@ -156,6 +157,9 @@ export async function clearConversation({
   setLastAPIRequestMessages(null)
   setLastClassifierRequests(null)
   resetCostState()
+  // /clear starts a new session, so the subagent spawn budget restarts too.
+  // Slots held by background agents preserved across /clear are untouched.
+  resetSubagentSessionCounters()
 
   // Drop the post-turn CacheSafeParams snapshot: it holds the pre-clear
   // conversation's full message history. The session-id check in
