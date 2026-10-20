@@ -313,13 +313,17 @@ import { deserializeMessages } from '../utils/conversationRecovery.js';
 import { extractReadFilesFromMessages, extractBashToolsFromMessages } from '../utils/queryHelpers.js';
 import { resetMicrocompactState } from '../services/compact/microCompact.js';
 import { runPostCompactCleanup, registerCompactCleanup } from '../services/compact/postCompactCleanup.js';
+import { autoCompactNow, isAutoCompactEnabled } from '../services/compact/autoCompact.js';
+import { formatIdleCompactNotice, getIdleCompactConfig, shouldIdleCompact } from '../services/compact/idleCompact.js';
+import { getLastCacheSafeParams } from '../utils/cacheSafeParamsSlot.js';
+import { tokenCountWithEstimation } from '../utils/tokens.js';
 import {
   createContentReplacementState,
   provisionContentReplacementState,
   reconstructContentReplacementState,
   type ContentReplacementRecord,
 } from '../utils/toolResultStorage.js';
-import { partialCompactConversation } from '../services/compact/compact.js';
+import { buildPostCompactMessages, partialCompactConversation } from '../services/compact/compact.js';
 import type { LogOption } from '../types/logs.js';
 import type { AgentColorName } from '@claude-code-best/builtin-tools/tools/AgentTool/agentColorManager.js';
 import {
@@ -4971,6 +4975,102 @@ export function REPL({
       idleHintShownRef.current = false;
     };
   }, [lastQueryCompletionTime, isLoading, addNotification, removeNotification]);
+
+  // Idle compaction: while the user is away, compact a large conversation
+  // just before the one-hour prompt cache expires, so the next message does
+  // not reprocess the whole prefix. Independent of the context-window
+  // auto-compact threshold — 200K tokens is worth compacting once the cache
+  // is cold even on a 1M-token window. Guarded so a turn starting (or its
+  // messages changing) while the summary is generated discards the result.
+  const idleCompactingRef = useRef(false);
+  useEffect(() => {
+    if (submitCount === 0) return;
+    if (isLoading) return;
+    if (lastQueryCompletionTime === 0) return;
+    const config = getIdleCompactConfig();
+    if (!config.enabled || !isAutoCompactEnabled()) return;
+
+    const expectedMessages = messagesRef.current;
+    if (expectedMessages.length === 0) return;
+    // Tokens cannot grow while idle (no API calls), so bail out early when
+    // the conversation is below the minimum; the fire-time check is the
+    // authoritative gate.
+    if (tokenCountWithEstimation(expectedMessages) < config.minTokens) return;
+
+    const remaining = Math.max(0, config.idleThresholdMs - (Date.now() - lastQueryCompletionTime));
+    const abortController = new AbortController();
+    const timer = setTimeout(
+      (completionTime, expectedMessages, config, compactingRef, abortController, addNotif) => {
+        void (async () => {
+          if (compactingRef.current || queryGuard.getSnapshot()) return;
+          if (messagesRef.current !== expectedMessages) return;
+          if (
+            !shouldIdleCompact(config, {
+              idleMs: Date.now() - completionTime,
+              tokenCount: tokenCountWithEstimation(expectedMessages),
+              messageCount: expectedMessages.length,
+            })
+          ) {
+            return;
+          }
+          const snapshot = getLastCacheSafeParams();
+          if (!snapshot) return;
+
+          // Strip the previous turn's UI callbacks: the idle spinner should
+          // not claim a query is running, and its abort controller is dead.
+          const toolUseContext: typeof snapshot.toolUseContext = {
+            ...snapshot.toolUseContext,
+            abortController,
+            setResponseLength: () => {},
+            setStreamMode: undefined,
+            onCompactProgress: undefined,
+            setSDKStatus: undefined,
+          };
+          const cacheSafeParams = { ...snapshot, toolUseContext };
+
+          compactingRef.current = true;
+          try {
+            const result = await autoCompactNow(expectedMessages, toolUseContext, cacheSafeParams, 'idle_compact');
+            const compactionResult = result.compactionResult;
+            if (!compactionResult) return;
+            if (queryGuard.getSnapshot() || messagesRef.current !== expectedMessages) {
+              return;
+            }
+            const postCompactMessages = buildPostCompactMessages(compactionResult);
+            const preTokens = compactionResult.preCompactTokenCount ?? tokenCountWithEstimation(expectedMessages);
+            const postTokens =
+              compactionResult.truePostCompactTokenCount ?? tokenCountWithEstimation(postCompactMessages);
+            resetMicrocompactState();
+            setMessages(postCompactMessages);
+            setLastQueryCompletionTime(Date.now());
+            addNotif({
+              key: 'idle-compaction',
+              text: formatIdleCompactNotice(preTokens, postTokens),
+              color: 'suggestion',
+              priority: 'low',
+              timeoutMs: 12_000,
+            });
+          } catch (error) {
+            logError(toError(error));
+          } finally {
+            compactingRef.current = false;
+          }
+        })();
+      },
+      remaining,
+      lastQueryCompletionTime,
+      expectedMessages,
+      config,
+      idleCompactingRef,
+      abortController,
+      addNotification,
+    );
+
+    return () => {
+      clearTimeout(timer);
+      abortController.abort();
+    };
+  }, [lastQueryCompletionTime, isLoading, submitCount, addNotification, setMessages]);
 
   // Submits incoming prompts from teammate messages or tasks mode as new turns
   // Returns true if submission succeeded, false if a query is already running

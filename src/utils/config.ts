@@ -433,6 +433,10 @@ export type GlobalConfig = {
   // Idle-return dialog tracking
   idleReturnDismissed?: boolean // "Don't ask again" picked
 
+  // Idle compaction (compacts large conversations while the user is away).
+  // Undefined means enabled; only an explicit false turns it off.
+  idleCompaction?: boolean
+
   // Opus 4.5 Pro migration tracking
   opusProMigrationComplete?: boolean
   opusProMigrationTimestamp?: number

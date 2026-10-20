@@ -313,6 +313,19 @@ export function Config({
       },
     },
     {
+      id: 'idleCompaction',
+      label: 'Idle compaction',
+      value: globalConfig.idleCompaction !== false,
+      type: 'boolean' as const,
+      onChange(idleCompaction: boolean) {
+        saveGlobalConfig(current => ({ ...current, idleCompaction }));
+        setGlobalConfig({ ...getGlobalConfig(), idleCompaction });
+        logEvent('tengu_idle_compaction_setting_changed', {
+          enabled: idleCompaction,
+        });
+      },
+    },
+    {
       id: 'spinnerTipsEnabled',
       label: 'Show tips',
       value: settingsData?.spinnerTipsEnabled ?? true,
@@ -1271,6 +1284,9 @@ export function Config({
     }
     if (globalConfig.autoCompactEnabled !== initialConfig.current.autoCompactEnabled) {
       formattedChanges.push(`${globalConfig.autoCompactEnabled ? 'Enabled' : 'Disabled'} auto-compact`);
+    }
+    if (globalConfig.idleCompaction !== initialConfig.current.idleCompaction) {
+      formattedChanges.push(`${globalConfig.idleCompaction === false ? 'Disabled' : 'Enabled'} idle compaction`);
     }
     if (globalConfig.respectGitignore !== initialConfig.current.respectGitignore) {
       formattedChanges.push(

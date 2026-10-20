@@ -279,6 +279,44 @@ export async function autoCompactIfNeeded(
   compactionResult?: CompactionResult
   consecutiveFailures?: number
 }> {
+  const model = toolUseContext.options.mainLoopModel
+  const shouldCompact = await shouldAutoCompact(
+    messages,
+    model,
+    querySource,
+    snipTokensFreed,
+  )
+
+  if (!shouldCompact) {
+    return { wasCompacted: false }
+  }
+
+  return autoCompactNow(
+    messages,
+    toolUseContext,
+    cacheSafeParams,
+    querySource,
+    tracking,
+  )
+}
+
+/**
+ * Runs the compaction flow without the proactive token-threshold check.
+ * Callers decide when to compact: the query loop uses the context-window
+ * threshold, idle compaction uses elapsed wall-clock time plus its own
+ * token minimum (which can be well below the window threshold).
+ */
+export async function autoCompactNow(
+  messages: Message[],
+  toolUseContext: ToolUseContext,
+  cacheSafeParams: CacheSafeParams,
+  querySource?: QuerySource,
+  tracking?: AutoCompactTrackingState,
+): Promise<{
+  wasCompacted: boolean
+  compactionResult?: CompactionResult
+  consecutiveFailures?: number
+}> {
   if (isEnvTruthy(process.env.DISABLE_COMPACT)) {
     return { wasCompacted: false }
   }
@@ -294,17 +332,6 @@ export async function autoCompactIfNeeded(
   }
 
   const model = toolUseContext.options.mainLoopModel
-  const shouldCompact = await shouldAutoCompact(
-    messages,
-    model,
-    querySource,
-    snipTokensFreed,
-  )
-
-  if (!shouldCompact) {
-    return { wasCompacted: false }
-  }
-
   const recompactionInfo: RecompactionInfo = {
     isRecompactionInChain: tracking?.compacted === true,
     turnsSincePreviousCompact: tracking?.turnCounter ?? -1,
