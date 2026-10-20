@@ -16,6 +16,8 @@ import { DEFAULT_OUTPUT_STYLE_NAME } from '../constants/outputStyles.js';
 import { useNotifications } from '../context/notifications.js';
 import {
   getTotalAPIDuration,
+  getTotalCacheCreationInputTokens,
+  getTotalCacheReadInputTokens,
   getTotalCost,
   getTotalDuration,
   getTotalInputTokens,
@@ -42,7 +44,7 @@ import { getCurrentSessionTitle } from '../utils/sessionStorage.js';
 import { doesMostRecentAssistantMessageExceed200k, getCurrentUsage } from '../utils/tokens.js';
 import { getCurrentWorktreeSession } from '../utils/worktree.js';
 import { isVimModeEnabled } from './PromptInput/utils.js';
-import { computeHitRate, tokenSignature } from '../utils/cacheStats.js';
+import { computeHitRate, summarizePromptCache, tokenSignature } from '../utils/cacheStats.js';
 import { onResponse as cacheOnResponse, getCacheStatsState, initCacheStatsState } from '../utils/cacheStatsState.js';
 import { BuiltinStatusLine } from './BuiltinStatusLine.js';
 import { formatTokens } from 'src/utils/format.js';
@@ -252,6 +254,11 @@ function buildStatusLineCommandInput(
       },
     }),
   };
+  const promptCache = summarizePromptCache({
+    input_tokens: getTotalInputTokens(),
+    cache_creation_input_tokens: getTotalCacheCreationInputTokens(),
+    cache_read_input_tokens: getTotalCacheReadInputTokens(),
+  });
   return {
     ...createBaseHookInput(),
     ...(sessionName && { session_name: sessionName }),
@@ -284,6 +291,12 @@ function buildStatusLineCommandInput(
       remaining_percentage: contextPercentages.remaining,
     },
     exceeds_200k_tokens: exceeds200kTokens,
+    prompt_cache: {
+      hit_rate: promptCache.hitRate,
+      cache_read_input_tokens: promptCache.cacheReadTokens,
+      cache_creation_input_tokens: promptCache.cacheCreationTokens,
+      uncached_input_tokens: promptCache.uncachedInputTokens,
+    },
     ...((rateLimits.five_hour || rateLimits.seven_day) && {
       rate_limits: rateLimits,
     }),

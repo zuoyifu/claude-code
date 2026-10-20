@@ -137,6 +137,8 @@ mock.module('src/utils/envUtils.js', () => ({
 
 import {
   computeHitRate,
+  formatPromptCacheSummary,
+  summarizePromptCache,
   tokenSignature,
   getStateFilePath,
   readState,
@@ -461,5 +463,57 @@ describe('multi-session file isolation', () => {
     expect(s.lastHitRate).toBe(40)
     expect(s.lastResetAt).toBe(1_700_000_000_000)
     expect(s.signature).toBe('500|100|400')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// summarizePromptCache / formatPromptCacheSummary
+// ---------------------------------------------------------------------------
+
+describe('summarizePromptCache', () => {
+  test('returns null hit rate when there is no usage', () => {
+    const s = summarizePromptCache(null)
+    expect(s.hitRate).toBeNull()
+    expect(s.totalInputTokens).toBe(0)
+    expect(s.cacheReported).toBe(false)
+  })
+
+  test('computes an integer hit rate over disjoint counters', () => {
+    const s = summarizePromptCache(usage(200, 100, 700))
+    expect(s.hitRate).toBe(70)
+    expect(s.totalInputTokens).toBe(1000)
+    expect(s.uncachedInputTokens).toBe(200)
+    expect(s.cacheCreationTokens).toBe(100)
+    expect(s.cacheReadTokens).toBe(700)
+    expect(s.cacheReported).toBe(true)
+  })
+
+  test('reports 0% when input exists but the provider reports no cache', () => {
+    const s = summarizePromptCache(usage(500, 0, 0))
+    expect(s.hitRate).toBe(0)
+    expect(s.cacheReported).toBe(false)
+  })
+})
+
+describe('formatPromptCacheSummary', () => {
+  test('formats hit rate and counters', () => {
+    const text = formatPromptCacheSummary(
+      summarizePromptCache(usage(234_567, 456_789, 1_234_567)),
+    )
+    expect(text).toBe(
+      'Prompt cache: 64% hit · 1,234,567 read · 456,789 re-cached · 234,567 uncached',
+    )
+  })
+
+  test('explains when no usage was recorded', () => {
+    expect(formatPromptCacheSummary(summarizePromptCache(null))).toBe(
+      'Prompt cache: no API usage recorded yet',
+    )
+  })
+
+  test('explains when the provider reports no cache tokens', () => {
+    expect(
+      formatPromptCacheSummary(summarizePromptCache(usage(500, 0, 0))),
+    ).toContain('may not expose cache stats')
   })
 })

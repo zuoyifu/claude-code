@@ -20,6 +20,15 @@ export interface CacheStatsState {
   lastHitRate: number | null // persisted fallback
 }
 
+export interface PromptCacheSummary {
+  hitRate: number | null
+  totalInputTokens: number
+  cacheReadTokens: number
+  cacheCreationTokens: number
+  uncachedInputTokens: number
+  cacheReported: boolean
+}
+
 // ---------------------------------------------------------------------------
 // Pure functions
 // ---------------------------------------------------------------------------
@@ -41,6 +50,52 @@ export function computeHitRate(u: CacheUsage | null): number | null {
  */
 export function tokenSignature(u: CacheUsage): string {
   return `${u.input_tokens}|${u.cache_creation_input_tokens}|${u.cache_read_input_tokens}`
+}
+
+/**
+ * Session-level cache summary. Anthropic and the OpenAI-compatible adapters
+ * both normalize to disjoint counters (input + creation + read = total), so
+ * the hit rate is comparable across providers.
+ */
+export function summarizePromptCache(
+  usage: CacheUsage | null | undefined,
+): PromptCacheSummary {
+  const uncachedInputTokens = usage?.input_tokens ?? 0
+  const cacheCreationTokens = usage?.cache_creation_input_tokens ?? 0
+  const cacheReadTokens = usage?.cache_read_input_tokens ?? 0
+  const totalInputTokens =
+    uncachedInputTokens + cacheCreationTokens + cacheReadTokens
+
+  return {
+    hitRate:
+      totalInputTokens === 0
+        ? null
+        : Math.round((cacheReadTokens / totalInputTokens) * 100),
+    totalInputTokens,
+    cacheReadTokens,
+    cacheCreationTokens,
+    uncachedInputTokens,
+    cacheReported: cacheReadTokens > 0 || cacheCreationTokens > 0,
+  }
+}
+
+function formatTokenCount(value: number): string {
+  return value.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+}
+
+export function formatPromptCacheSummary(summary: PromptCacheSummary): string {
+  if (summary.totalInputTokens === 0) {
+    return 'Prompt cache: no API usage recorded yet'
+  }
+  if (!summary.cacheReported) {
+    return 'Prompt cache: no cache tokens reported this session (the provider may not expose cache stats)'
+  }
+  return (
+    `Prompt cache: ${summary.hitRate ?? 0}% hit · ` +
+    `${formatTokenCount(summary.cacheReadTokens)} read · ` +
+    `${formatTokenCount(summary.cacheCreationTokens)} re-cached · ` +
+    `${formatTokenCount(summary.uncachedInputTokens)} uncached`
+  )
 }
 
 // ---------------------------------------------------------------------------

@@ -35,6 +35,10 @@ import {
 } from './services/analytics/index.js'
 import { getAdvisorUsage } from './utils/advisor.js'
 import {
+  formatPromptCacheSummary,
+  summarizePromptCache,
+} from './utils/cacheStats.js'
+import {
   getCurrentProjectConfig,
   saveCurrentProjectConfig,
 } from './utils/config.js'
@@ -234,12 +238,20 @@ export function formatTotalCost(): string {
       : '')
 
   const modelUsageDisplay = formatModelUsage()
+  const cacheDisplay = formatPromptCacheSummary(
+    summarizePromptCache({
+      input_tokens: getTotalInputTokens(),
+      cache_creation_input_tokens: getTotalCacheCreationInputTokens(),
+      cache_read_input_tokens: getTotalCacheReadInputTokens(),
+    }),
+  )
 
   return chalk.dim(
     `Total cost:            ${costDisplay}\n` +
       `Total duration (API):  ${formatDuration(getTotalAPIDuration())}
 Total duration (wall): ${formatDuration(getTotalDuration())}
 Total code changes:    ${getTotalLinesAdded()} ${getTotalLinesAdded() === 1 ? 'line' : 'lines'} added, ${getTotalLinesRemoved()} ${getTotalLinesRemoved() === 1 ? 'line' : 'lines'} removed
+${cacheDisplay}
 ${modelUsageDisplay}`,
   )
 }

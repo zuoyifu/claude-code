@@ -44,6 +44,12 @@ export type StatusLineCommandInput = {
     remaining_percentage: number | null // 剩余占比
   }
   exceeds_200k_tokens: boolean // 是否超过 200k 输入警戒
+  prompt_cache: {
+    hit_rate: number | null // 会话累计缓存命中率（0–100，null 表示暂无用量）
+    cache_read_input_tokens: number // 累计缓存命中读取 token
+    cache_creation_input_tokens: number // 累计缓存写入 token
+    uncached_input_tokens: number // 累计未走缓存的输入 token
+  }
   rate_limits?: {
     five_hour?: { used_percentage: number; resets_at: number } // 5 小时窗口用量与重置时间戳
     seven_day?: { used_percentage: number; resets_at: number } // 7 天窗口
