@@ -9,6 +9,8 @@ export type ProviderModel = {
   inputPricePerMTok: number
   outputPricePerMTok: number
   contextWindow: string
+  /** Display override when per-token pricing does not apply (e.g. flat plans). */
+  pricingLabel?: string
   free?: boolean
   tags?: string[]
   deprecated?: string
@@ -41,6 +43,23 @@ export type ProviderPreset = {
   models: ProviderModel[]
 }
 
+/** Token Plan bills by quota, not per token — show a plan label instead of ¥. */
+function tokenPlanModel(
+  id: string,
+  label: string,
+  opts: { vision?: boolean; contextWindow?: string; tags?: string[] } = {},
+): ProviderModel {
+  return {
+    id,
+    label,
+    inputPricePerMTok: 0,
+    outputPricePerMTok: 0,
+    contextWindow: opts.contextWindow ?? '—',
+    pricingLabel: '套餐内',
+    tags: [...(opts.vision ? ['Vision'] : []), ...(opts.tags ?? [])],
+  }
+}
+
 export const CHINA_LLM_PROVIDERS: ProviderPreset[] = [
   {
     id: 'deepseek',
@@ -62,8 +81,8 @@ export const CHINA_LLM_PROVIDERS: ProviderPreset[] = [
         tags: ['Recommended', 'Best code'],
       },
       {
-        id: 'deepseek-v4-flash',
-        label: 'DeepSeek V4 Flash',
+        id: 'deepseek-flash',
+        label: 'DeepSeek V4.1 Flash',
         inputPricePerMTok: 1,
         outputPricePerMTok: 2,
         contextWindow: '1M',
@@ -187,6 +206,42 @@ export const CHINA_LLM_PROVIDERS: ProviderPreset[] = [
         contextWindow: '1M',
         tags: ['Fast'],
       },
+    ],
+  },
+  {
+    id: 'aliyun-token-plan',
+    label: 'Aliyun Token Plan',
+    description: 'Flat-rate quota · Qwen + GLM + DeepSeek',
+    icon: '\u25C8',
+    baseURL:
+      'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+    apiKeyPage: 'https://bailian.console.aliyun.com',
+    modelsPage: 'https://help.aliyun.com/zh/model-studio/models',
+    freeTier: 'Requires an Aliyun Token Plan subscription',
+    keyFormat: 'sk-sp-...',
+    models: [
+      tokenPlanModel('qwen4-max', 'Qwen4 Max', {
+        vision: true,
+        contextWindow: '262K',
+        tags: ['Recommended', 'Flagship'],
+      }),
+      tokenPlanModel('qwen3.8-max', 'Qwen3.8 Max', { vision: true }),
+      tokenPlanModel('qwen3.7-max', 'Qwen3.7 Max'),
+      tokenPlanModel('qwen3.8-flash', 'Qwen3.8 Flash', { vision: true }),
+      tokenPlanModel('qwen3.6-flash', 'Qwen3.6 Flash', { vision: true }),
+      tokenPlanModel('qwen3.7-plus', 'Qwen3.7 Plus', { vision: true }),
+      tokenPlanModel('glm-5.3', 'GLM-5.3', { vision: true }),
+      tokenPlanModel('glm-5.2', 'GLM-5.2'),
+      tokenPlanModel('deepseek-v4-pro', 'DeepSeek V4 Pro'),
+      tokenPlanModel('deepseek-v4-pro-0813', 'DeepSeek V4 Pro 0813'),
+      tokenPlanModel('deepseek-v4.1-flash', 'DeepSeek V4.1 Flash', {
+        vision: true,
+      }),
+      tokenPlanModel('deepseek-v4.1-flash-1017', 'DeepSeek V4.1 Flash 1017', {
+        vision: true,
+      }),
+      tokenPlanModel('deepseek-v4-flash-0731', 'DeepSeek V4 Flash 0731'),
+      tokenPlanModel('auto', 'Auto (router)', { vision: true }),
     ],
   },
   {

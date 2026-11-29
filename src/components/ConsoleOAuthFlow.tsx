@@ -1389,9 +1389,10 @@ function OAuthStatusMessage({
               options={[
                 ...models.map(m => {
                   const priceLabel =
-                    m.inputPricePerMTok === 0 && m.outputPricePerMTok === 0
+                    m.pricingLabel ??
+                    (m.inputPricePerMTok === 0 && m.outputPricePerMTok === 0
                       ? 'Free'
-                      : `¥${m.inputPricePerMTok}/¥${m.outputPricePerMTok}`;
+                      : `¥${m.inputPricePerMTok}/¥${m.outputPricePerMTok}`);
                   const tagLabel = m.tags?.length ? ` [${m.tags.join(', ')}]` : '';
                   return {
                     label: (

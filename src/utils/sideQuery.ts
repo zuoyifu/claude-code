@@ -690,7 +690,11 @@ async function sideQueryViaOpenAICompatible(
   const client: import('openai').default =
     provider === 'grok'
       ? getGrokClient({ maxRetries: opts.maxRetries ?? 2 })
-      : getOpenAIClient({ maxRetries: opts.maxRetries ?? 2 })
+      : getOpenAIClient({
+          maxRetries: opts.maxRetries ?? 2,
+          // Selects OPENAI_DIRECT_* vs OPENAI_* endpoint per model name.
+          model: openaiModel,
+        })
 
   const start = Date.now()
 

@@ -6,13 +6,43 @@ import { getProxyFetchOptions } from 'src/utils/proxy.js'
 /**
  * Environment variables:
  *
- * OPENAI_API_KEY: Required. API key for the OpenAI-compatible endpoint.
- * OPENAI_BASE_URL: Recommended. Base URL for the endpoint (e.g. http://localhost:11434/v1).
+ * OPENAI_API_KEY: Required. API key for the default OpenAI-compatible endpoint.
+ * OPENAI_BASE_URL: Recommended. Base URL for the default endpoint (e.g. http://localhost:11434/v1).
  * OPENAI_ORG_ID: Optional. Organization ID.
  * OPENAI_PROJECT_ID: Optional. Project ID.
+ *
+ * Optional second endpoint (per-model routing) so `/model` can switch
+ * providers without touching global config:
+ *
+ * OPENAI_DIRECT_BASE_URL / OPENAI_DIRECT_API_KEY: alternate endpoint.
+ * OPENAI_DIRECT_MODELS: comma-separated model IDs that route to the alternate
+ *   endpoint. Everything else keeps using OPENAI_BASE_URL. Match is exact and
+ *   case-insensitive on the final dispatched model name.
  */
 
-let cachedClient: OpenAI | null = null
+const cachedClients = new Map<string, OpenAI>()
+
+/** Resolve the endpoint for a dispatched model (per-model alternate routing). */
+function resolveEndpoint(model?: string): {
+  apiKey: string
+  baseURL?: string
+} {
+  const directBaseURL = process.env.OPENAI_DIRECT_BASE_URL
+  const directApiKey = process.env.OPENAI_DIRECT_API_KEY
+  if (model && directBaseURL && directApiKey) {
+    const directModels = (process.env.OPENAI_DIRECT_MODELS ?? '')
+      .split(',')
+      .map(m => m.trim().toLowerCase())
+      .filter(Boolean)
+    if (directModels.includes(model.toLowerCase())) {
+      return { apiKey: directApiKey, baseURL: directBaseURL }
+    }
+  }
+  return {
+    apiKey: process.env.OPENAI_API_KEY || '',
+    baseURL: process.env.OPENAI_BASE_URL,
+  }
+}
 
 /**
  * Wrap a fetch so that every response's rate-limit headers are fed into the
@@ -40,11 +70,16 @@ export function getOpenAIClient(options?: {
   maxRetries?: number
   fetchOverride?: typeof fetch
   source?: string
+  /** Final dispatched model name; selects the per-model endpoint when set. */
+  model?: string
 }): OpenAI {
-  if (cachedClient) return cachedClient
+  const { apiKey, baseURL } = resolveEndpoint(options?.model)
+  const cacheKey = `${baseURL ?? ''}|${apiKey}`
 
-  const apiKey = process.env.OPENAI_API_KEY || ''
-  const baseURL = process.env.OPENAI_BASE_URL
+  if (!options?.fetchOverride) {
+    const cached = cachedClients.get(cacheKey)
+    if (cached) return cached
+  }
 
   const baseFetch = options?.fetchOverride ?? (globalThis.fetch as typeof fetch)
   const wrappedFetch = wrapFetchForUsage(baseFetch)
@@ -66,13 +101,13 @@ export function getOpenAIClient(options?: {
   })
 
   if (!options?.fetchOverride) {
-    cachedClient = client
+    cachedClients.set(cacheKey, client)
   }
 
   return client
 }
 
-/** Clear the cached client (useful when env vars change). */
+/** Clear cached clients (useful when env vars change). */
 export function clearOpenAIClientCache(): void {
-  cachedClient = null
+  cachedClients.clear()
 }

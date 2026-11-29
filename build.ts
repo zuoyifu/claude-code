@@ -21,6 +21,13 @@ const result = await Bun.build({
   outdir,
   target: 'bun',
   splitting: true,
+  // Bun >= 1.4 otherwise turns require() into a chunk boundary, emitting bare
+  // `import.meta.require("./chunk-*.js")` calls across ~36 chunks. Those calls
+  // are Bun-only, and the Step 3 patch below only rewrites the single
+  // `var __require = import.meta.require;` helper — so the patched output
+  // crashed under Node (`import.meta.require is not a function`), breaking
+  // jccb, which runs dist/cli-node.js on plain Node. Keep pre-1.4 semantics.
+  splitRequire: false,
   sourcemap: 'linked',
   define: {
     ...getMacroDefines(),

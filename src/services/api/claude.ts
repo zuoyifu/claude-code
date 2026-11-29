@@ -25,7 +25,6 @@ import {
   getAPIProvider,
   isFirstPartyAnthropicBaseUrl,
 } from 'src/utils/model/providers.js'
-import { clearOpenAIClientCache } from './openai/client.js'
 import {
   getAttributionHeader,
   getCLISyspromptPrefix,
@@ -1046,44 +1045,6 @@ export function stripExcessMediaItems(
  */
 const lastAnnouncedDeferredTools = new Set<string>()
 
-/** One entry in the vision auto-route fallback chain. */
-interface VisionRouteAttempt {
-  label: string
-  model: string
-  baseUrl: string
-  apiKey: string | undefined
-}
-
-/**
- * Check if any message in the conversation contains image or video content
- * that requires a multimodal model to process properly.
- */
-function hasVisionContent(messages: Message[]): boolean {
-  for (const msg of messages) {
-    if (msg.type !== 'user') continue
-    const content = msg.message?.content
-    if (!content || typeof content === 'string') continue
-    if (!Array.isArray(content)) continue
-    for (const block of content) {
-      if (typeof block === 'string') continue
-      if (block.type === 'image' || block.type === 'document') {
-        return true
-      }
-    }
-  }
-  return false
-}
-
-/**
- * Check whether automatic vision model routing is enabled.
- * Controlled by VISION_AUTO_ROUTE env var (defaults to enabled).
- */
-function isVisionAutoRouteEnabled(): boolean {
-  if (process.env.VISION_AUTO_ROUTE === '0') return false
-  if (process.env.VISION_AUTO_ROUTE === 'false') return false
-  return true
-}
-
 async function* queryModel(
   messages: Message[],
   systemPrompt: SystemPrompt,
@@ -1380,83 +1341,6 @@ async function* queryModel(
   // after shared preprocessing (message normalization, tool filtering,
   // media stripping) but before Anthropic-specific logic (betas, thinking, caching).
   if (getAPIProvider() === 'openai') {
-    // Auto-route to vision model when messages contain images/videos.
-    // Providers are tried in order: the primary (VISION_OPENAI_*, e.g. DeepSeek
-    // vision-exp) first, then an optional fallback (VISION_FALLBACK_*, e.g.
-    // Qwen VL via 百炼 DashScope) when the primary fails. Each tier can use a
-    // different endpoint and API key.
-    if (hasVisionContent(messagesForAPI) && isVisionAutoRouteEnabled()) {
-      const attempts: VisionRouteAttempt[] = [
-        {
-          label: 'primary',
-          model: process.env.VISION_OPENAI_MODEL || 'qwen-vl-max',
-          baseUrl:
-            process.env.VISION_OPENAI_BASE_URL ||
-            'https://dashscope.aliyuncs.com/compatible-mode/v1',
-          apiKey: process.env.VISION_OPENAI_API_KEY,
-        },
-        {
-          label: 'fallback',
-          model: process.env.VISION_FALLBACK_MODEL || 'qwen-vl-max',
-          baseUrl:
-            process.env.VISION_FALLBACK_BASE_URL ||
-            'https://dashscope.aliyuncs.com/compatible-mode/v1',
-          apiKey: process.env.VISION_FALLBACK_API_KEY,
-        },
-      ].filter((attempt): attempt is VisionRouteAttempt & { apiKey: string } =>
-        Boolean(attempt.apiKey),
-      )
-
-      if (attempts.length > 0) {
-        const savedBaseUrl = process.env.OPENAI_BASE_URL
-        const savedApiKey = process.env.OPENAI_API_KEY
-        const savedModel = process.env.OPENAI_MODEL
-        try {
-          const { queryModelOpenAI } = await import('./openai/index.js')
-          for (let i = 0; i < attempts.length; i++) {
-            const attempt = attempts[i]
-            const isLast = i === attempts.length - 1
-            process.env.OPENAI_BASE_URL = attempt.baseUrl
-            process.env.OPENAI_API_KEY = attempt.apiKey
-            process.env.OPENAI_MODEL = attempt.model
-            clearOpenAIClientCache()
-
-            logForDebugging(
-              `[VisionRoute] Auto-routing to ${attempt.model} (${attempt.label}, images/video detected in messages)`,
-            )
-
-            try {
-              yield* queryModelOpenAI(
-                messagesForAPI,
-                systemPrompt,
-                tools,
-                signal,
-                options,
-              )
-              return
-            } catch (error) {
-              // Never swallow user aborts or the last attempt's error.
-              if (error instanceof APIUserAbortError || signal.aborted) {
-                throw error
-              }
-              if (isLast) {
-                throw error
-              }
-              logForDebugging(
-                `[VisionRoute] ${attempt.label} model ${attempt.model} failed, trying next: ${String(error)}`,
-              )
-            }
-          }
-          return
-        } finally {
-          process.env.OPENAI_BASE_URL = savedBaseUrl
-          process.env.OPENAI_API_KEY = savedApiKey
-          process.env.OPENAI_MODEL = savedModel
-          clearOpenAIClientCache()
-        }
-      }
-    }
-
     const { queryModelOpenAI } = await import('./openai/index.js')
     // OpenAI emulates Anthropic's dynamic tool loading client-side. It needs
     // the full tool pool so SearchExtraToolsTool can search deferred MCP tools that

@@ -491,6 +491,82 @@ describe('thinking support (reasoning_content)', () => {
     expect(thinkingDeltas.length).toBe(0)
   })
 
+  test('does not open trailing empty thinking block when Qwen repeats reasoning_content:"" on content chunks', async () => {
+    // Aliyun Token Plan / Qwen streams `reasoning_content: ""` on every content
+    // chunk AND on the trailing finish chunk (alongside `content`). Before the
+    // fix, each empty value opened a fresh thinking block after the text block,
+    // leaving a trailing empty thinking block as the last block. Result
+    // extraction reads only the last block, so the answer text was dropped
+    // (empty `result` in -p mode). The assembled message must end with text.
+    const events = await collectEvents([
+      makeChunk({
+        choices: [
+          {
+            index: 0,
+            delta: { role: 'assistant', reasoning_content: '', content: '' },
+            finish_reason: null,
+          },
+        ],
+      }),
+      makeChunk({
+        choices: [
+          {
+            index: 0,
+            delta: { reasoning_content: 'Simple question.', content: '' },
+            finish_reason: null,
+          },
+        ],
+      }),
+      makeChunk({
+        choices: [
+          {
+            index: 0,
+            delta: { reasoning_content: '.', content: '2+2 equals' },
+            finish_reason: null,
+          },
+        ],
+      }),
+      makeChunk({
+        choices: [
+          {
+            index: 0,
+            delta: { reasoning_content: '', content: ' 4.' },
+            finish_reason: null,
+          },
+        ],
+      }),
+      makeChunk({
+        choices: [
+          {
+            index: 0,
+            delta: { reasoning_content: '', content: '' },
+            finish_reason: 'stop',
+          },
+        ],
+      }),
+    ])
+
+    const blockStarts = events.filter(
+      e => e.type === 'content_block_start',
+    ) as any[]
+    // Exactly two blocks — thinking then text, no trailing empty thinking.
+    expect(blockStarts.length).toBe(2)
+    expect(blockStarts[0].content_block.type).toBe('thinking')
+    expect(blockStarts[1].content_block.type).toBe('text')
+
+    // The text block is the last block, so result extraction returns the answer.
+    const lastBlockStart = blockStarts[blockStarts.length - 1]
+    expect(lastBlockStart.content_block.type).toBe('text')
+
+    const text = events
+      .filter(
+        e => e.type === 'content_block_delta' && e.delta.type === 'text_delta',
+      )
+      .map((e: any) => e.delta.text)
+      .join('')
+    expect(text).toBe('2+2 equals 4.')
+  })
+
   test('thinking block index is 0, text block index is 1', async () => {
     const events = await collectEvents([
       makeChunk({

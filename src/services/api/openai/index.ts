@@ -303,12 +303,16 @@ export async function* queryModelOpenAI(
       deferredToolNames,
       useSearchExtraTools,
     )
-    // DeepSeek and MiMo are text-only models — they reject image_url content
-    // blocks with "unknown variant image_url, expected text". Strip images
-    // and replace with a text placeholder so the request doesn't 400.
+    // 文本专用型号会拒绝 image_url 内容块（"unknown variant image_url, expected text"）
+    // → 剥离并转成文字占位，避免请求 400：
+    //   - DeepSeek 非 flash 版本、MiMo（名字含 vision/vl/multimodal/flash 的除外）
+    //   - 阿里 Token Plan 里的 qwen3.7-max、glm-5.2（套餐内非多模态）
+    // 多模态型号（deepseek-v4.1-flash、qwen4-max、glm-5.3 等）必须直送图片。
     const stripImages =
-      /deepseek|mimo/i.test(openaiModel) &&
-      !/vision|vl|multimodal/i.test(openaiModel)
+      (/deepseek|mimo/i.test(openaiModel) &&
+        !/vision|vl|multimodal|flash/i.test(openaiModel)) ||
+      /^qwen3\.7-max(?:-|$)/i.test(openaiModel) ||
+      /^glm-5\.2(?:-|$)/i.test(openaiModel)
     const openaiMessages = anthropicMessagesToOpenAI(
       messagesWithDeferredToolList,
       systemPrompt,
@@ -403,6 +407,8 @@ export async function* queryModelOpenAI(
             maxRetries: Number(process.env.CLAUDE_CODE_MAX_RETRIES ?? 2),
             fetchOverride: options.fetchOverride as unknown as typeof fetch,
             source: options.querySource,
+            // Selects OPENAI_DIRECT_* vs OPENAI_* endpoint per model name.
+            model: openaiModel,
           }).chat.completions.create(
             buildOpenAIRequestBody({
               model: openaiModel,

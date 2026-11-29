@@ -55,6 +55,14 @@ export async function* adaptOpenAIStreamToAnthropic(
   // Track text block state
   let textBlockOpen = false
 
+  // Track whether any text block has EVER been opened. Providers such as Qwen
+  // (Aliyun Token Plan) attach `reasoning_content: ""` to every content chunk
+  // and to the trailing finish chunk. Opening a thinking block for those empty
+  // values would append an empty thinking block AFTER the text block, and
+  // result extraction (which reads only the last content block) would then
+  // return "" instead of the real answer.
+  let hasTextBlock = false
+
   // Track raw OpenAI usage across chunks. The normalized Anthropic fields are
   // disjoint: ordinary input + cache reads + cache writes = total input.
   let rawInputTokens = 0
@@ -137,31 +145,38 @@ export async function* adaptOpenAIStreamToAnthropic(
     // requests, otherwise DeepSeek rejects with 400.
     const reasoningContent = (delta as any).reasoning_content
     if (reasoningContent != null) {
-      if (!thinkingBlockOpen) {
-        currentContentIndex++
-        thinkingBlockOpen = true
-        openBlockIndices.add(currentContentIndex)
+      // Only start a thinking block before any text has been emitted. Once the
+      // answer has begun, ignore further reasoning_content — in particular the
+      // empty `reasoning_content: ""` Qwen attaches to content and finish
+      // chunks. A late thinking block would land after the text block in the
+      // assembled message and make result extraction return "".
+      if (thinkingBlockOpen || !hasTextBlock) {
+        if (!thinkingBlockOpen) {
+          currentContentIndex++
+          thinkingBlockOpen = true
+          openBlockIndices.add(currentContentIndex)
 
-        yield {
-          type: 'content_block_start',
-          index: currentContentIndex,
-          content_block: {
-            type: 'thinking',
-            thinking: '',
-            signature: '',
-          },
-        } as BetaRawMessageStreamEvent
-      }
+          yield {
+            type: 'content_block_start',
+            index: currentContentIndex,
+            content_block: {
+              type: 'thinking',
+              thinking: '',
+              signature: '',
+            },
+          } as BetaRawMessageStreamEvent
+        }
 
-      if (reasoningContent !== '') {
-        yield {
-          type: 'content_block_delta',
-          index: currentContentIndex,
-          delta: {
-            type: 'thinking_delta',
-            thinking: reasoningContent,
-          },
-        } as BetaRawMessageStreamEvent
+        if (reasoningContent !== '') {
+          yield {
+            type: 'content_block_delta',
+            index: currentContentIndex,
+            delta: {
+              type: 'thinking_delta',
+              thinking: reasoningContent,
+            },
+          } as BetaRawMessageStreamEvent
+        }
       }
     }
 
@@ -180,6 +195,7 @@ export async function* adaptOpenAIStreamToAnthropic(
 
         currentContentIndex++
         textBlockOpen = true
+        hasTextBlock = true
         openBlockIndices.add(currentContentIndex)
 
         yield {
