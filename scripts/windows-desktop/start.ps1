@@ -32,6 +32,12 @@ try {
     if (-not (Test-Path -LiteralPath $bun -PathType Leaf)) { throw 'Bun was moved. Run install.ps1 again.' }
     if (-not (Test-Path -LiteralPath (Join-Path $repo 'node_modules'))) { throw 'Run bun install in the repository first.' }
     $env:PATH = (Split-Path -Parent $bun) + ';' + $env:PATH
+    # Portable CCB: reuse the portable config dir (sibling of the repo) so the
+    # worker sees the same workspace trust and model settings as run.bat.
+    # Derived from $repo — no hardcoded drive letters. Falls back to the default
+    # config home when portable-config is absent (upstream checkout layout).
+    $portableConfig = Join-Path (Split-Path -Parent $repo) 'portable-config'
+    if (Test-Path -LiteralPath (Join-Path $portableConfig 'settings.json')) { $env:CLAUDE_CONFIG_DIR = $portableConfig }
     $env:RCS_HOST = '127.0.0.1'
     $env:RCS_PORT = '3000'
     $env:RCS_BASE_URL = 'http://127.0.0.1:3000'
